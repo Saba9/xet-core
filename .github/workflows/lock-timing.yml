@@ -1,0 +1,63 @@
+name: chunk cache lock timing (throwaway)
+
+on:
+  push:
+    branches:
+      - windows-lock-timing
+
+permissions: {}
+
+jobs:
+  timing:
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: BRANCH
+            ref: 3dbd01a8ef4a78a206d785579631831195396352
+          - label: MAIN
+            ref: 30227986c4aac7ddcdc711ea7884ce79338fe75b
+    env:
+      BENCH_LABEL: ${{ matrix.label }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout harness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: harness
+      - name: Checkout code under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+          path: src
+      - name: Install Rust 1.95
+        uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f  # master
+        with:
+          toolchain: 1.95.0
+      - name: Add harness and build
+        run: |
+          cat harness/bench/lock_hold_harness.rs >> src/xet_client/src/chunk_cache/disk.rs
+          cd src && cargo test --release -p xet-client --lib lock_hold_bench --no-run
+      - name: Disk space
+        run: df -h
+      - name: Run at 1 GB
+        run: |
+          mkdir -p /c/bench-data
+          export BENCH_DIR='C:\bench-data' BENCH_CAPACITY=1073741824
+          cd src
+          for item in 16777216 4194304 1048576 262144; do
+            for rep in 1 2 3; do
+              BENCH_ITEM_BYTES=$item cargo test --release -p xet-client --lib lock_hold_bench -- --ignored --nocapture 2>&1 | grep -E "^BENCH|panicked|^error" -A3
+            done
+          done
+      - name: Run at 10 GB
+        continue-on-error: true
+        run: |
+          export BENCH_DIR='C:\bench-data' BENCH_CAPACITY=10000000000 BENCH_ITEM_BYTES=1048576
+          cd src
+          cargo test --release -p xet-client --lib lock_hold_bench -- --ignored --nocapture 2>&1 | grep -E "^BENCH|panicked|^error" -A3
